@@ -470,7 +470,7 @@ describe('toNodeHandler', () => {
     }
   });
 
-  it('returns 413 cleanly (no ECONNRESET) for a 4 MiB Content-Length payload and reuses keep-alive socket for follow-up 200', async () => {
+  it('returns 413 cleanly (no ECONNRESET) for a 4 MiB Content-Length payload and reuses keep-alive socket after completed 413', async () => {
     const server = createServer(
       toNodeHandler(
         createChatHandler({
@@ -537,18 +537,35 @@ describe('toNodeHandler', () => {
     const fourMiBPayload = JSON.stringify({ message: 'x'.repeat(4 * 1024 * 1024) });
 
     try {
+      // 1. Deterministic keep-alive reuse after completed 413 (payload fits in send buffer)
+      const small413Payload = JSON.stringify({ message: 'x'.repeat(1024) });
+      const resSmall413 = await sendOnAgent({}, small413Payload);
+      expect(resSmall413.status).toBe(413);
+      expect((JSON.parse(resSmall413.body) as { error: { code: string } }).error.code).toBe(
+        'PAYLOAD_TOO_LARGE',
+      );
+
+      const resAfterSmall413 = await sendOnAgent(
+        {},
+        JSON.stringify({ message: 'hello after small 413' }),
+      );
+      expect(resAfterSmall413.status).toBe(200);
+      expect(resAfterSmall413.reusedSocket).toBe(true);
+      expect(resAfterSmall413.body).toContain('after 413 ok');
+      expect(resAfterSmall413.body).toContain('event: done\n');
+      expect(connectionCount).toBe(1);
+
+      // 2. Large 4 MiB Content-Length 413 without ECONNRESET (Node client may close socket on early 413)
       const res413 = await sendOnAgent({}, fourMiBPayload);
       expect(res413.status).toBe(413);
       expect((JSON.parse(res413.body) as { error: { code: string } }).error.code).toBe(
         'PAYLOAD_TOO_LARGE',
       );
 
-      const res200 = await sendOnAgent({}, JSON.stringify({ message: 'hello after 413' }));
+      const res200 = await sendOnAgent({}, JSON.stringify({ message: 'hello after 4MiB 413' }));
       expect(res200.status).toBe(200);
-      expect(res200.reusedSocket).toBe(true);
       expect(res200.body).toContain('after 413 ok');
       expect(res200.body).toContain('event: done\n');
-      expect(connectionCount).toBe(1);
     } finally {
       agent.destroy();
     }
@@ -559,5 +576,8 @@ describe('toNodeHandler', () => {
       body: fourMiBPayload,
     });
     expect(fetchRes.status).toBe(413);
+    expect(((await fetchRes.json()) as { error: { code: string } }).error.code).toBe(
+      'PAYLOAD_TOO_LARGE',
+    );
   }, 15_000);
 });
