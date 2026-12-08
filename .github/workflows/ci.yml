@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test
+      - run: npm run build
+      - run: npm pack --dry-run
+      - name: Smoke test ESM and CJS builds
+        run: |
+          node --input-type=module -e "import * as m from './dist/index.js'; import * as n from './dist/node.js'; if (typeof m.createChatHandler !== 'function' || typeof m.createInterruptHandler !== 'function' || typeof m.toPublicChat !== 'function' || typeof m.toPublicMcpServer !== 'function' || typeof n.toNodeHandler !== 'function') process.exit(1); console.log('ESM OK');"
+          node -e "const m = require('./dist/index.cjs'); const n = require('./dist/node.cjs'); if (typeof m.createChatHandler !== 'function' || typeof m.createInterruptHandler !== 'function' || typeof m.toPublicChat !== 'function' || typeof m.toPublicMcpServer !== 'function' || typeof n.toNodeHandler !== 'function') process.exit(1); console.log('CJS OK');"
